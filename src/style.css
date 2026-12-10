@@ -306,6 +306,70 @@ select { color: var(--one-cyan); cursor: pointer; }
 .sol-header { justify-content: flex-start; }
 .sol-nombre { flex: 1; min-width: 0; }
 
+/* ===== Respuestas ejecutadas (sección RESULTADOS DE EJECUCIÓN) ===== */
+.grupo-respuestas { display: flex; flex-direction: column; gap: 10px; }
+.grupo-fabrica { margin-top: 20px; }
+.grupo-titulo {
+  margin: 0 0 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--one-muted);
+}
+
+.resp-bloque {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+.resp-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  padding: 8px 12px;
+}
+.resp-header::-webkit-details-marker { display: none; }
+.resp-bloque[open] .resp-header { border-bottom: 1px solid var(--border-color); }
+.resp-bloque[open] .sol-chevron::before { transform: rotate(90deg); }
+.resp-bloque:hover .resp-nombre { color: #fff; }
+.resp-nombre {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--one-cyan);
+  word-break: break-all;
+}
+.resp-resumen {
+  flex-shrink: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.resp-resumen.ok { color: var(--one-green); background: rgba(152, 195, 121, 0.12); }
+.resp-resumen.fallo { color: var(--one-red); background: rgba(197, 84, 84, 0.12); }
+.resp-resumen.pendiente { color: var(--one-orange); background: rgba(222, 140, 78, 0.12); }
+.resp-modificada {
+  flex-shrink: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  color: var(--one-orange);
+  border: 1px solid var(--one-orange);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.resp-cuerpo { padding: 10px 12px 12px; }
+
 /* ===== Botón "Solo esta" ===== */
 .btn-solo {
   background: transparent;
@@ -712,6 +776,29 @@ body:has(.card-editor.fullscreen) { overflow: hidden; }
   font-size: 0.68rem;
   color: var(--one-muted);
 }
+
+/* ===== Borradores: varias respuestas por ejercicio ===== */
+.card-editor .header-actions-right { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.editor-borrador {
+  max-width: 170px;
+  padding: 4px 6px;
+  background: var(--bg-terminal);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--one-cyan);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.editor-borrador-acciones { display: inline-flex; gap: 6px; }
+.btn-borrador { min-width: 30px; padding: 0 7px; }
+.btn-borrador:disabled { opacity: 0.35; cursor: not-allowed; }
+.editor-borrador-ind {
+  flex-shrink: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--one-muted);
+}
 kbd {
   background: #1e2227;
   border: 1px solid var(--border-color);
@@ -731,4 +818,7 @@ kbd {
   /* 16px evita el zoom automático en iOS: las tres capas deben coincidir */
   .editor-codigo, .editor-resalte, .editor-gutter { font-size: 16px; }
   .editor-pos { display: none; }
+  .editor-borrador { max-width: 130px; }
+  .resp-header { flex-wrap: wrap; }
+  .resp-resumen { white-space: normal; }
 }

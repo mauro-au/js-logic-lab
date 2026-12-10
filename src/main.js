@@ -17,6 +17,23 @@ import {
   lineaColumna,
   numeracionLineas,
 } from './lib/teclas-editor.js';
+import {
+  borradoresIniciales,
+  parsearBorradores,
+  codigoActivo,
+  actualizarCodigoActivo,
+  agregarBorrador,
+  duplicarBorrador,
+  renombrarBorrador,
+  eliminarBorrador,
+  activarBorrador,
+} from './lib/borradores.js';
+import {
+  claveResultado,
+  guardarResultado,
+  olvidarResultado,
+  resultadosDe,
+} from './lib/resultados.js';
 
 /* ============================================================
    REFERENCIAS DOM
@@ -140,10 +157,13 @@ const CLAVE_COMPLETADOS = `${PREFIJO_CLAVE}retosCompletados`;
 const CLAVE_ACTIVO = `${PREFIJO_CLAVE}ejercicioActivo`;
 const CLAVE_OPCIONES = `${PREFIJO_CLAVE}opcionesEjercicios`;
 const CLAVE_CODIGO = `${PREFIJO_CLAVE}codigo`;
+const CLAVE_BORRADORES = `${PREFIJO_CLAVE}borradores`;
 const CLAVE_DESMARCADOS = `${PREFIJO_CLAVE}desmarcadosAuto`;
 
 /** Código escrito en el editor, guardado por ejercicio. */
 const claveCodigo = (ruta) => `${CLAVE_CODIGO}:${ruta}`;
+/** Varias respuestas (borradores) por ejercicio. */
+const claveBorradores = (ruta) => `${CLAVE_BORRADORES}:${ruta}`;
 
 const leerTexto = (clave) => {
   try { return localStorage.getItem(clave); } catch { return null; }
@@ -249,14 +269,29 @@ const guardarOpciones = () => guardarTexto(CLAVE_OPCIONES, JSON.stringify(opcion
 
 /* ---------- Código del usuario (editor) ---------- */
 
-function guardarCodigoDe(ruta, texto) {
-  if (!ruta) return;
-  if (texto) guardarTexto(claveCodigo(ruta), texto);
-  else borrarClave(claveCodigo(ruta));
+/** Borradores (varias respuestas) de un ejercicio; siembra desde la clave antigua. */
+function leerBorradoresDe(ruta) {
+  return parsearBorradores(leerTexto(claveBorradores(ruta)), leerTexto(claveCodigo(ruta)) ?? '');
 }
 
 /**
- * Devuelve el código del editor para un ejercicio.
+ * Guarda el estado de borradores y mantiene la clave antigua en espejo
+ * del código activo (fallback de huella/migración).
+ */
+function guardarBorradoresDe(ruta, datos) {
+  guardarTexto(claveBorradores(ruta), JSON.stringify(datos));
+  const activo = codigoActivo(datos);
+  if (activo) guardarTexto(claveCodigo(ruta), activo);
+  else borrarClave(claveCodigo(ruta));
+}
+
+function guardarCodigoDe(ruta, texto) {
+  if (!ruta) return;
+  guardarBorradoresDe(ruta, actualizarCodigoActivo(leerBorradoresDe(ruta), texto));
+}
+
+/**
+ * Devuelve el código del editor para un ejercicio (borrador activo).
  * Si la vista actual corresponde a ese ejercicio, lee del textarea (lo más fresco);
  * en caso contrario, de lo guardado en localStorage.
  */
@@ -265,7 +300,7 @@ function leerCodigoDe(ruta) {
     const area = contenedorResultado.querySelector('.editor-codigo');
     if (area instanceof HTMLTextAreaElement) return area.value;
   }
-  return leerTexto(claveCodigo(ruta)) ?? '';
+  return codigoActivo(leerBorradoresDe(ruta));
 }
 
 /* ============================================================
@@ -278,6 +313,10 @@ let rutaActivaGlobal = '';
 let rutaRenderizada = '';
 let ultimaEjecucion = 0;
 let temporizadorCodigo = 0;
+/** Resultados de respuestas ejecutadas (solo sesión): clave → { huella, resumen }. */
+const resultadosSesion = new Map();
+/** Claves de bloques de resultados abiertos (solo sesión). */
+const respuestasAbiertas = new Set();
 /** Marcas de arranque (ejercicios resueltos de fábrica); nunca rechaza. */
 let marcasPendientes = Promise.resolve();
 
@@ -555,16 +594,76 @@ function resumirEjecucion(registro, error) {
   };
 }
 
-function construirVista({ ejercicio, modulo, salidaHTML, error, registro, tiempo, editor }) {
+/* ============================================================
+   SECCIÓN DE RESULTADOS: un bloque por respuesta ejecutada
+   ============================================================ */
+
+/** Cabecera + código de una respuesta ejecutada (chip, badge y acordeón). */
+function htmlBloqueRespuesta(bloque) {
+  const { estado, pasados, total, tiempo, libre } = bloque.resumen;
+  const chip = estado === 'ok' ? 'ok' : estado === 'pendiente' ? 'pendiente' : 'fallo';
+  const icono = chip === 'ok' ? '✓' : chip === 'pendiente' ? '⏳' : '✗';
+  const marcador = libre ? 'modo libre' : `${pasados}/${total} casos`;
+  const reloj = tiempo && tiempo !== '—' ? ` · ${tiempo}` : '';
+  const marca = bloque.desactualizado
+    ? '<span class="resp-modificada" title="El código cambió desde la última ejecución">modificado</span>'
+    : '';
+  const abierta = respuestasAbiertas.has(bloque.clave);
+
+  return `
+    <details class="resp-bloque" data-clave="${escapar(bloque.clave)}"${abierta ? ' open' : ''}>
+      <summary class="resp-header">
+        <span class="sol-chevron"></span>
+        <h4 class="resp-nombre">${escapar(bloque.nombre)}</h4>
+        <span class="resp-resumen ${chip}">${icono} ${marcador}${reloj}</span>
+        ${marca}
+      </summary>
+      <div class="resp-cuerpo">
+        <div class="codigo-caja">
+          <button type="button" class="btn-copiar" data-accion="copiar">Copiar</button>
+          <pre><code class="hljs">${resaltar(bloque.codigo)}</code></pre>
+        </div>
+      </div>
+    </details>`;
+}
+
+/** Contenido del grupo de respuestas ejecutadas (o su estado vacío). */
+function htmlRespuestas(resultados) {
+  if (!resultados.length) {
+    return '<p class="sol-vacio">Ejecuta tu respuesta y aparecerá aquí con su resultado; se mantiene visible mientras ejecutas otras.</p>';
+  }
+  return resultados.map(htmlBloqueRespuesta).join('');
+}
+
+/** Regenera solo el grupo de respuestas (sin re-ejecutar). */
+function refrescarGrupoRespuestas() {
+  if (!resultadosSesion.size || !rutaRenderizada) return;
+  const grupo = contenedorResultado.querySelector('.grupo-respuestas');
+  if (!(grupo instanceof HTMLElement)) return;
+  const borradores = leerBorradoresDe(rutaRenderizada);
+  grupo.innerHTML = htmlRespuestas(resultadosDe(resultadosSesion, rutaRenderizada, borradores));
+}
+
+function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resultados = [], error, registro, tiempo, editor, borradores }) {
+  const datosBorradores = borradores ?? borradoresIniciales(editor.fuente);
+  const indiceActivo = datosBorradores.borradores.findIndex((b) => b.id === datosBorradores.activo);
   const resuelto = completados.has(ejercicio.rutaReal);
   const numero = modulo.numero ?? ejercicio.numeroCarpeta;
   const resumen = resumirEjecucion(registro, error);
 
   const lineasConsola = registro.map(renderLineaTerminal).join('');
 
+  const grupoFabrica = salidaHTML
+    ? `<div class="grupo-fabrica">
+        <h4 class="grupo-titulo">Soluciones de fábrica</h4>
+        ${barraSalida}
+        ${salidaHTML}
+      </div>`
+    : '';
+
   const cuerpoSalida = error
     ? `<div class="error-box"><h3>EXECUTION ERROR</h3><code>${escapar(error?.message ?? error)}</code></div>`
-    : salidaHTML;
+    : `<div class="grupo-respuestas">${htmlRespuestas(resultados)}</div>${grupoFabrica}`;
 
   const estadoEditor = editor.error
     ? `<span class="editor-estado-error">⚠️ ${escapar(editor.error)}</span>`
@@ -598,6 +697,20 @@ function construirVista({ ejercicio, modulo, salidaHTML, error, registro, tiempo
           <div class="card-header-internal">
             <h2 class="title-editor">● TU CÓDIGO</h2>
             <div class="header-actions-right">
+              <select class="editor-borrador" aria-label="Respuesta activa del editor">
+                ${datosBorradores.borradores
+                  .map(
+                    (b) =>
+                      `<option value="${escapar(b.id)}"${b.id === datosBorradores.activo ? ' selected' : ''}>${escapar(b.nombre)}</option>`
+                  )
+                  .join('')}
+              </select>
+              <span class="editor-borrador-acciones">
+                <button type="button" data-accion="borrador-nueva" class="btn-solved-header btn-borrador" title="Nueva respuesta (vacía)">＋</button>
+                <button type="button" data-accion="borrador-duplicar" class="btn-solved-header btn-borrador" title="Duplicar la respuesta activa">⧉</button>
+                <button type="button" data-accion="borrador-renombrar" class="btn-solved-header btn-borrador" title="Renombrar la respuesta">✎</button>
+                <button type="button" data-accion="borrador-eliminar" class="btn-solved-header btn-borrador" title="Borrar la respuesta activa"${datosBorradores.borradores.length < 2 ? ' disabled' : ''}>🗑</button>
+              </span>
               <button type="button" data-accion="limpiar-editor" class="btn-solved-header">Limpiar</button>
               <button
                 type="button"
@@ -626,6 +739,7 @@ function construirVista({ ejercicio, modulo, salidaHTML, error, registro, tiempo
           </div>
           <div class="editor-pie">
             ${estadoEditor}
+            <span class="editor-borrador-ind">Respuesta ${indiceActivo + 1}/${datosBorradores.borradores.length}</span>
             <span class="editor-pos">Ln 1, Col 1</span>
             <span class="editor-atajo">Tab → sangría · Ctrl/Cmd + Enter → ejecutar</span>
           </div>
@@ -714,7 +828,8 @@ async function ejecutarEjercicio(ruta) {
   const opcionesEjercicio = opcionesDe(ruta);
   const fuenteUsuario = leerCodigoDe(ruta);
   const codigoUsuario = compilarCodigoUsuario(fuenteUsuario);
-  if (fuenteUsuario !== (leerTexto(claveCodigo(ruta)) ?? '')) guardarCodigoDe(ruta, fuenteUsuario);
+  if (fuenteUsuario !== codigoActivo(leerBorradoresDe(ruta))) guardarCodigoDe(ruta, fuenteUsuario);
+  const datosBorradores = leerBorradoresDe(ruta);
   let salida;
   let error = null;
   let tiempo = '0.00';
@@ -733,6 +848,7 @@ async function ejecutarEjercicio(ruta) {
         soluciones: codigoUsuario.soluciones,
         error: codigoUsuario.error,
       },
+      estructurado: true,
     });
   } catch (e) {
     error = e;
@@ -743,13 +859,27 @@ async function ejecutarEjercicio(ruta) {
 
   if (idEjecucion !== ultimaEjecucion) return;
 
+  // La respuesta de esta ejecución queda guardada en la sección de resultados
+  // (se actualiza en su sitio si ya existía; la primera vez se añade al final)
+  if (salida && typeof salida === 'object' && salida.resumenUsuario) {
+    const clave = claveResultado(ruta, datosBorradores.activo);
+    guardarResultado(resultadosSesion, clave, {
+      huella: huellaCodigo(fuenteUsuario),
+      resumen: salida.resumenUsuario,
+    });
+    respuestasAbiertas.add(clave);
+  }
+
   // Si pasa alguna solución (la tuya o la de fábrica), el ejercicio queda resuelto solo.
   if (codigoResuelto(registro)) marcarResuelto(ruta, huellaCodigo(`${fuenteUsuario} ${codigo}`));
 
   const salidaHTML =
     salida === undefined || salida === null
       ? 'El ejercicio no retornó ningún texto específico.'
-      : String(salida);
+      : typeof salida === 'object'
+        ? salida.fabricaHtml ?? ''
+        : String(salida);
+  const barraSalida = salida && typeof salida === 'object' ? (salida.barra ?? '') : '';
 
   // Si se vuelve a ejecutar el mismo ejercicio, conserva el scroll y el foco.
   const mismoEjercicio = ruta === rutaRenderizada;
@@ -768,6 +898,10 @@ async function ejecutarEjercicio(ruta) {
     elementoActivo.classList.contains('editor-codigo')
       ? { inicio: elementoActivo.selectionStart, fin: elementoActivo.selectionEnd }
       : null;
+  const focoSelectorBorrador =
+    mismoEjercicio &&
+    elementoActivo instanceof HTMLSelectElement &&
+    elementoActivo.classList.contains('editor-borrador');
 
   contenedorResultado.innerHTML = construirVista({
     ejercicio,
@@ -782,6 +916,9 @@ async function ejecutarEjercicio(ruta) {
       vacio: codigoUsuario.vacio,
       funciones: codigoUsuario.soluciones.length,
     },
+    borradores: datosBorradores,
+    barraSalida,
+    resultados: resultadosDe(resultadosSesion, ruta, datosBorradores),
   });
 
   engancharEditor();
@@ -803,6 +940,10 @@ async function ejecutarEjercicio(ruta) {
         (elemento.dataset.solucion ?? null) === focoPrevio.solucion
     );
     destino?.focus({ preventScroll: true });
+  } else if (focoSelectorBorrador) {
+    contenedorResultado
+      .querySelector('.editor-borrador')
+      ?.focus({ preventScroll: true });
   }
 }
 
@@ -1002,6 +1143,51 @@ function aplicarEnEditor(area, cambio) {
   area.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+/* ---------- Borradores: varias respuestas por ejercicio ---------- */
+
+/** Sincroniza select, botón de borrar e indicador del pie con el estado. */
+function refrescarSelectorBorradores(datos) {
+  const select = contenedorResultado.querySelector('.editor-borrador');
+  if (select instanceof HTMLSelectElement) {
+    select.innerHTML = datos.borradores
+      .map(
+        (b) =>
+          `<option value="${escapar(b.id)}"${b.id === datos.activo ? ' selected' : ''}>${escapar(b.nombre)}</option>`
+      )
+      .join('');
+  }
+  const borrar = contenedorResultado.querySelector('[data-accion="borrador-eliminar"]');
+  if (borrar instanceof HTMLButtonElement) borrar.disabled = datos.borradores.length < 2;
+
+  const indicador = contenedorResultado.querySelector('.editor-borrador-ind');
+  if (indicador) {
+    const indice = datos.borradores.findIndex((b) => b.id === datos.activo);
+    indicador.textContent = `Respuesta ${indice + 1}/${datos.borradores.length}`;
+  }
+}
+
+/**
+ * Guarda el textarea en el borrador activo, aplica `transform` sobre el
+ * estado y refresca editor + selector si el código activo cambió.
+ */
+function aplicarBorradores(transform) {
+  const ruta = rutaActivaGlobal;
+  const area = contenedorResultado.querySelector('.editor-codigo');
+  if (!ruta || !(area instanceof HTMLTextAreaElement)) return;
+
+  clearTimeout(temporizadorCodigo);
+  const datos = transform(actualizarCodigoActivo(leerBorradoresDe(ruta), area.value));
+  guardarBorradoresDe(ruta, datos);
+
+  const codigo = codigoActivo(datos);
+  if (codigo !== area.value) {
+    area.value = codigo;
+    refrescarEditor(area);
+  }
+  refrescarSelectorBorradores(datos);
+  refrescarGrupoRespuestas(); // renombrar/borrar se refleja en los bloques
+}
+
 /** Engancha el editor recién renderizado (overlay + indicadores). */
 function engancharEditor() {
   const area = contenedorResultado.querySelector('.editor-codigo');
@@ -1168,10 +1354,42 @@ contenedorResultado.addEventListener(
     if (accion === 'ejecutar') ejecutarEjercicio(rutaActivaGlobal);
     if (accion === 'copiar') copiarCodigo(boton);
 
+    // --- Borradores (varias respuestas por ejercicio) ---
+
+    if (accion === 'borrador-nueva') {
+      aplicarBorradores((d) => agregarBorrador(d));
+      const area = contenedorResultado.querySelector('.editor-codigo');
+      if (area instanceof HTMLTextAreaElement) area.focus({ preventScroll: true });
+    }
+
+    if (accion === 'borrador-duplicar') aplicarBorradores(duplicarBorrador);
+
+    if (accion === 'borrador-renombrar') {
+      const datos = leerBorradoresDe(rutaActivaGlobal);
+      const actual = datos.borradores.find((b) => b.id === datos.activo);
+      const nombre = window.prompt('Nombre de la respuesta:', actual?.nombre ?? '');
+      if (nombre !== null) aplicarBorradores((d) => renombrarBorrador(d, d.activo, nombre));
+    }
+
+    if (accion === 'borrador-eliminar') {
+      const datos = leerBorradoresDe(rutaActivaGlobal);
+      if (datos.borradores.length < 2) return;
+      const actual = datos.borradores.find((b) => b.id === datos.activo);
+      if (!window.confirm(`¿Borrar la respuesta "${actual?.nombre ?? ''}"?`)) return;
+      const clave = claveResultado(rutaActivaGlobal, datos.activo);
+      olvidarResultado(resultadosSesion, clave);
+      respuestasAbiertas.delete(clave);
+      aplicarBorradores((d) => eliminarBorrador(d, d.activo));
+    }
+
     if (accion === 'limpiar-editor') {
       const area = contenedorResultado.querySelector('.editor-codigo');
       if (!(area instanceof HTMLTextAreaElement) || !area.value) return;
-      if (!window.confirm('¿Borrar el código guardado de este ejercicio?')) return;
+      if (!window.confirm('¿Borrar el código de esta respuesta?')) return;
+      const datos = leerBorradoresDe(rutaActivaGlobal);
+      const clave = claveResultado(rutaActivaGlobal, datos.activo);
+      olvidarResultado(resultadosSesion, clave);
+      respuestasAbiertas.delete(clave);
       area.value = '';
       refrescarEditor(area); // sin input: repinta y encoge el alto al instante
       guardarCodigoDe(rutaActivaGlobal, '');
@@ -1213,6 +1431,17 @@ contenedorResultado.addEventListener(
   (evento) => {
     const detalle = evento.target;
     if (!(detalle instanceof HTMLDetailsElement) || !rutaActivaGlobal) return;
+
+    // Bloques de respuestas ejecutadas: recuerda cuáles están abiertos (sesión)
+    if (detalle.classList.contains('resp-bloque')) {
+      const clave = detalle.dataset.clave;
+      if (clave) {
+        if (detalle.open) respuestasAbiertas.add(clave);
+        else respuestasAbiertas.delete(clave);
+      }
+      return;
+    }
+
     if (!detalle.classList.contains('sol-bloque')) return;
 
     // "colapsadas" guarda los cerrados (un solo acordeón: el nombre de la función)
@@ -1241,7 +1470,21 @@ contenedorResultado.addEventListener(
     const ruta = rutaActivaGlobal;
     if (!ruta) return;
     clearTimeout(temporizadorCodigo);
-    temporizadorCodigo = setTimeout(() => guardarCodigoDe(ruta, area.value), 300);
+    temporizadorCodigo = setTimeout(() => {
+      guardarCodigoDe(ruta, area.value);
+      refrescarGrupoRespuestas(); // el bloque de esta respuesta muestra el código nuevo (y "modificado")
+    }, 300);
+  },
+  { signal }
+);
+
+// Cambiar de respuesta (borrador) en el selector del editor
+contenedorResultado.addEventListener(
+  'change',
+  (evento) => {
+    const select = evento.target;
+    if (!(select instanceof HTMLSelectElement) || !select.classList.contains('editor-borrador')) return;
+    aplicarBorradores((d) => activarBorrador(d, select.value));
   },
   { signal }
 );

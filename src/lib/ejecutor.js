@@ -170,6 +170,31 @@ const formatearTiempo = (ms) =>
 
 const cuentaComoAcierto = (r) => r.estado === 'ok' || r.estado === 'libre';
 
+/** Un bloque pertenece al usuario si su nombre es "TU CÓDIGO" (o "TU CÓDIGO · fn"). */
+const esBloqueUsuario = (nombre) =>
+  nombre === NOMBRE_USUARIO || nombre.startsWith(`${NOMBRE_USUARIO} · `);
+
+/** Agrega las funciones del usuario de una corrida en un solo resumen. */
+function resumirUsuario(piezas, totalCasos, libre) {
+  let pasados = 0;
+  let pendiente = false;
+  let lento = null;
+  for (const p of piezas) {
+    pasados += p.pasados;
+    if (p.pendientes) pendiente = true;
+    if (p.promedio != null && (lento == null || p.promedio > lento)) lento = p.promedio;
+  }
+  const total = piezas.length * totalCasos;
+  return {
+    pasados,
+    total,
+    tiempo: formatearTiempo(lento),
+    estado: pendiente ? 'pendiente' : pasados === total ? 'ok' : 'fallo',
+    funciones: piezas.length,
+    libre: !!libre,
+  };
+}
+
 /* ---------- Terminal estructurada: cada línea lleva origen y tipo ---------- */
 
 function emitir(origen, nivel, texto, meta = null) {
@@ -324,6 +349,8 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
    * @param {string} [opciones.codigo]              fuente de soluciones.js (para mostrarla)
    * @param {{fuente?: string, soluciones?: Array<{nombre: string, fn: Function}>, error?: string|null}} [opciones.codigoUsuario]
    *                                               código escrito en el editor, compilado por compilarCodigoUsuario
+   * @param {boolean} [opciones.estructurado]        devuelve { barra, fabricaHtml, resumenUsuario }
+   *                                               en vez del HTML final (para la sección por respuesta)
    */
   return function ejecutar(opciones = {}) {
     const {
@@ -331,6 +358,7 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
       colapsadas = [],
       codigo = '',
       codigoUsuario = null,
+      estructurado = false,
     } = opciones ?? {};
     const funcionesFuente = extraerSoluciones(codigo);
     const fuentesUsuario = new Map();
@@ -404,7 +432,7 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
       sistema('info', `Mostrando solo "${solo}": ${todas.length - 1} soluciones ocultas`, { tipo: 'info' });
     }
 
-    const bloques = datos.map((d) => {
+    const piezas = datos.map((d) => {
       const { nombre, fn, resultados, pasados, pendientes, promedio } = d;
       const claseEstado = pasados === casos.length ? 'ok' : pendientes ? 'pendiente' : 'fallo';
       const marcador = libre ? 'libre' : `${pasados}/${casos.length}`;
@@ -494,7 +522,7 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
         </div>`;
 
       // La tarjeta solo muestra el código: aciertos, tiempos, tabla y demo van en la terminal
-      return `
+      const html = `
         <details class="sol-bloque" data-nombre="${escapar(nombre)}" ${abierta ? 'open' : ''}>
           <summary class="sol-header">
             <span class="sol-chevron"></span>
@@ -503,6 +531,8 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
           </summary>
           <div class="sol-cuerpo">${bloqueCodigo}</div>
         </details>`;
+
+      return { nombre, esUsuario: esBloqueUsuario(nombre), html, pasados, pendientes, promedio };
     });
 
     const barra =
@@ -520,6 +550,16 @@ export function crearEjecutor({ soluciones = {}, casos: casosIniciales, demo }) 
       );
     }
 
-    return barra + bloques.join('');
+    const html = barra + piezas.map((p) => p.html).join('');
+    if (!estructurado) return html;
+
+    // Modo estructurado: el HTML de fábrica separado del resumen del usuario
+    const fabricaHtml = piezas.filter((p) => !p.esUsuario).map((p) => p.html).join('');
+    const usuarios = piezas.filter((p) => p.esUsuario);
+    return {
+      barra,
+      fabricaHtml,
+      resumenUsuario: usuarios.length ? resumirUsuario(usuarios, casos.length, libre) : null,
+    };
   };
 }

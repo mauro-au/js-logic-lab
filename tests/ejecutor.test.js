@@ -228,3 +228,100 @@ test('un error de compilación en el editor se avisa en la terminal', () => {
   assert.ok(registro.some((linea) => linea.texto.includes('Editor:')));
   assert.match(registro.find((linea) => linea.texto.includes('Editor:')).texto, /sintaxis/i);
 });
+
+/* ============================================================
+   Modo estructurado (sección de resultados por respuesta)
+   ============================================================ */
+
+test('estructurado: separa el HTML de fábrica y agrega el resumen del usuario', () => {
+  const ejecutar = crearEjecutor({
+    soluciones: { dobleOficial: (n) => n * 2 },
+    casos: [{ entrada: [3], esperado: 6 }],
+  });
+
+  const { salida } = ejecutarCapturando(ejecutar, {
+    codigoUsuario: comoCodigoUsuario(FUENTE_USUARIO),
+    estructurado: true,
+  });
+
+  assert.equal(typeof salida, 'object');
+  assert.doesNotMatch(salida.fabricaHtml, /TU CÓDIGO/); // el bloque del usuario va aparte
+  assert.match(salida.fabricaHtml, /dobleOficial/);
+  assert.equal(typeof salida.barra, 'string');
+
+  const r = salida.resumenUsuario;
+  assert.equal(r.estado, 'ok');
+  assert.equal(r.pasados, 1);
+  assert.equal(r.total, 1);
+  assert.equal(r.funciones, 1);
+  assert.equal(r.libre, false);
+  assert.notEqual(r.tiempo, '—');
+});
+
+test('estructurado: si los casos fallan, el resumen marca fallo', () => {
+  const ejecutar = crearEjecutor({ soluciones: {}, casos: [{ entrada: [3], esperado: 6 }] });
+
+  const { salida } = ejecutarCapturando(ejecutar, {
+    codigoUsuario: comoCodigoUsuario('export function doble(n) { return n + 1; }'),
+    estructurado: true,
+  });
+
+  assert.equal(salida.resumenUsuario.estado, 'fallo');
+  assert.equal(salida.resumenUsuario.pasados, 0);
+  assert.equal(salida.resumenUsuario.total, 1);
+});
+
+test('estructurado: agrega las varias funciones del usuario en un resumen', () => {
+  const ejecutar = crearEjecutor({ soluciones: {}, casos: [{ entrada: [2], esperado: 4 }] });
+
+  const { salida } = ejecutarCapturando(ejecutar, {
+    codigoUsuario: comoCodigoUsuario(
+      'export function doble(n) { return n * 2; }\nexport function triple(n) { return n * 3; }'
+    ),
+    estructurado: true,
+  });
+
+  const r = salida.resumenUsuario;
+  assert.equal(r.funciones, 2);
+  assert.equal(r.total, 2);
+  assert.equal(r.pasados, 1); // doble(2) pasa, triple(2) = 6 ≠ 4
+  assert.equal(r.estado, 'fallo');
+});
+
+test('estructurado: con "solo" que excluye al usuario no hay resumen', () => {
+  const ejecutar = crearEjecutor({
+    soluciones: { oficial: (n) => n },
+    casos: [{ entrada: [1], esperado: 1 }],
+  });
+
+  const { salida } = ejecutarCapturando(ejecutar, {
+    codigoUsuario: comoCodigoUsuario(FUENTE_USUARIO),
+    solo: 'oficial',
+    estructurado: true,
+  });
+
+  assert.equal(salida.resumenUsuario, null); // no se toca el bloque guardado
+  assert.match(salida.fabricaHtml, /oficial/);
+  assert.match(salida.barra, /solo/);
+});
+
+test('estructurado: sin opciones de usuario solo queda el resumen de fábrica', () => {
+  const ejecutar = crearEjecutor({ soluciones: { ok: () => 1 }, casos: [{ entrada: [], esperado: 1 }] });
+
+  const { salida } = ejecutarCapturando(ejecutar, { estructurado: true });
+
+  assert.equal(salida.resumenUsuario, null);
+  assert.match(salida.fabricaHtml, /ok/);
+});
+
+test('sin la opción estructurado sigue devolviendo el HTML final', () => {
+  const ejecutar = crearEjecutor({ soluciones: { ok: () => 1 }, casos: [{ entrada: [], esperado: 1 }] });
+
+  const { salida } = ejecutarCapturando(ejecutar, {
+    codigoUsuario: comoCodigoUsuario(FUENTE_USUARIO),
+  });
+
+  assert.equal(typeof salida, 'string');
+  assert.match(salida, /TU CÓDIGO/);
+  assert.match(salida, /sol-bloque/);
+});
