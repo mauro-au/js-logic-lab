@@ -644,15 +644,19 @@ function refrescarGrupoRespuestas() {
   grupo.innerHTML = htmlRespuestas(resultadosDe(resultadosSesion, rutaRenderizada, borradores));
 }
 
-function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resultados = [], error, registro, tiempo, editor, borradores }) {
-  const datosBorradores = borradores ?? borradoresIniciales(editor.fuente);
-  const indiceActivo = datosBorradores.borradores.findIndex((b) => b.id === datosBorradores.activo);
-  const resuelto = completados.has(ejercicio.rutaReal);
-  const numero = modulo.numero ?? ejercicio.numeroCarpeta;
-  const resumen = resumirEjecucion(registro, error);
+/** Pie del editor: estado del código detectado. */
+function htmlEstadoEditor(editor) {
+  return editor.error
+    ? `<span class="editor-estado editor-estado-error">⚠️ ${escapar(editor.error)}</span>`
+    : editor.vacio
+      ? '<span class="editor-estado editor-estado-vacio">Escribe una función para probarla contra los casos</span>'
+      : `<span class="editor-estado editor-estado-ok">✓ ${editor.funciones} ${
+          editor.funciones === 1 ? 'función detectada' : 'funciones detectadas'
+        } · guardado en este navegador</span>`;
+}
 
-  const lineasConsola = registro.map(renderLineaTerminal).join('');
-
+/** Contenido de `.output-content`: grupo de respuestas + grupo de fábrica, o el error. */
+function htmlCuerpoResultados({ error, resultados, salidaHTML, barraSalida = '' }) {
   const grupoFabrica = salidaHTML
     ? `<div class="grupo-fabrica">
         <h4 class="grupo-titulo">Soluciones de fábrica</h4>
@@ -661,17 +665,31 @@ function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resul
       </div>`
     : '';
 
-  const cuerpoSalida = error
+  return error
     ? `<div class="error-box"><h3>EXECUTION ERROR</h3><code>${escapar(error?.message ?? error)}</code></div>`
     : `<div class="grupo-respuestas">${htmlRespuestas(resultados)}</div>${grupoFabrica}`;
+}
 
-  const estadoEditor = editor.error
-    ? `<span class="editor-estado-error">⚠️ ${escapar(editor.error)}</span>`
-    : editor.vacio
-      ? '<span class="editor-estado-vacio">Escribe una función para probarla contra los casos</span>'
-      : `<span class="editor-estado-ok">✓ ${editor.funciones} ${
-          editor.funciones === 1 ? 'función detectada' : 'funciones detectadas'
-        } · guardado en este navegador</span>`;
+/** Cursor al final de la terminal (siempre presente). */
+const HTML_CURSOR_TERMINAL =
+  '<div class="t-cursor"><span class="prompt">›</span><span class="cursor-terminal"> </span></div>';
+
+/** Líneas de la corrida + cursor de `.fake-console`. */
+function htmlTerminal(registro) {
+  const lineas = registro.map(renderLineaTerminal).join('');
+  return `${lineas || '<div class="t-info">No se registraron logs.</div>'}
+            ${HTML_CURSOR_TERMINAL}`;
+}
+
+function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resultados = [], error, registro, tiempo, editor, borradores }) {
+  const datosBorradores = borradores ?? borradoresIniciales(editor.fuente);
+  const indiceActivo = datosBorradores.borradores.findIndex((b) => b.id === datosBorradores.activo);
+  const resuelto = completados.has(ejercicio.rutaReal);
+  const numero = modulo.numero ?? ejercicio.numeroCarpeta;
+  const resumen = resumirEjecucion(registro, error);
+
+  const cuerpoSalida = htmlCuerpoResultados({ error, resultados, salidaHTML, barraSalida });
+  const estadoEditor = htmlEstadoEditor(editor);
 
   return `
     <div class="workspace-grid">
@@ -774,8 +792,7 @@ function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resul
             aria-atomic="false"
             aria-label="Registro de ejecución"
           >
-            ${lineasConsola || '<div class="t-info">No se registraron logs.</div>'}
-            <div class="t-cursor"><span class="prompt">›</span><span class="cursor-terminal"> </span></div>
+            ${htmlTerminal(registro)}
           </div>
         </div>
       </div>
@@ -785,6 +802,44 @@ function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resul
 /* ============================================================
    EJECUCIÓN
    ============================================================ */
+
+/**
+ * Actualiza solo las salidas de la corrida (resultados, terminal, timer,
+ * status, pie del editor y botón de completar) sin reemplazar el contenedor:
+ * el <textarea> conserva su pila de deshacer nativa.
+ */
+function actualizarSalidasEjecucion({ cuerpoSalida, resumen, lineasConsola, tiempo, editor }) {
+  const salida = contenedorResultado.querySelector('.output-content');
+  if (salida) salida.innerHTML = cuerpoSalida;
+
+  const consola = contenedorResultado.querySelector('.fake-console');
+  if (consola) {
+    consola.innerHTML = `${
+      lineasConsola || '<div class="t-info">No se registraron logs.</div>'
+    }${HTML_CURSOR_TERMINAL}`;
+  }
+
+  const reloj = contenedorResultado.querySelector('.timer-tag');
+  if (reloj) reloj.textContent = `${tiempo}MS`;
+
+  const estado = contenedorResultado.querySelector('.status-lbl');
+  if (estado) {
+    estado.className = `status-lbl ${resumen.claseEstado}`;
+    estado.textContent = `Status: ${resumen.estado}`;
+  }
+
+  const detalle = contenedorResultado.querySelector('.sync-lbl');
+  if (detalle) {
+    detalle.className = `sync-lbl ${resumen.claseDetalle}`;
+    detalle.textContent = resumen.detalle;
+  }
+
+  const estadoEditor = contenedorResultado.querySelector('.editor-estado');
+  if (estadoEditor) estadoEditor.outerHTML = htmlEstadoEditor(editor);
+
+  actualizarBotonCompletado();
+}
+
 async function ejecutarEjercicio(ruta) {
   if (!ruta) return;
 
@@ -881,8 +936,35 @@ async function ejecutarEjercicio(ruta) {
         : String(salida);
   const barraSalida = salida && typeof salida === 'object' ? (salida.barra ?? '') : '';
 
+  const resumen = resumirEjecucion(registro, error);
+
   // Si se vuelve a ejecutar el mismo ejercicio, conserva el scroll y el foco.
   const mismoEjercicio = ruta === rutaRenderizada;
+
+  // Actualización parcial: NO se toca el contenedor, así que el <textarea> y su
+  // pila de deshacer nativa sobreviven (Ctrl+Z sigue funcionando tras ejecutar).
+  if (mismoEjercicio && contenedorResultado.querySelector('.card-editor')) {
+    actualizarSalidasEjecucion({
+      cuerpoSalida: htmlCuerpoResultados({
+        error,
+        resultados: resultadosDe(resultadosSesion, ruta, datosBorradores),
+        salidaHTML,
+        barraSalida,
+      }),
+      resumen,
+      lineasConsola: registro.map(renderLineaTerminal).join(''),
+      tiempo,
+      editor: {
+        fuente: fuenteUsuario,
+        error: codigoUsuario.error,
+        vacio: codigoUsuario.vacio,
+        funciones: codigoUsuario.soluciones.length,
+      },
+    });
+    rutaRenderizada = ruta;
+    return;
+  }
+
   const scrollY = window.scrollY;
   const elementoActivo = document.activeElement;
   const focoPrevio =
@@ -1133,14 +1215,30 @@ function actualizarPosEditor(area) {
   destino.textContent = `Ln ${linea}, Col ${columna}`;
 }
 
-/** Aplica un cambio devuelto por teclas-editor.js y dispara el guardado. */
+/** Aplica un cambio devuelto por teclas-editor.js sin romper el deshacer nativo. */
 function aplicarEnEditor(area, cambio) {
   if (!cambio) return;
-  area.value = cambio.texto;
+  if (cambio.texto === area.value) {
+    // Solo cambia el cursor: no tocar el texto conserva la pila de deshacer
+    try {
+      area.setSelectionRange(cambio.inicio, cambio.fin);
+    } catch { /* selección no soportada */ }
+    return;
+  }
+  let aplicado = false;
+  try {
+    area.select(); // selecciona todo…
+    // …y lo reemplaza en un solo paso deshacible (dispara `input` nativo)
+    aplicado = document.execCommand('insertText', false, cambio.texto);
+  } catch { aplicado = false; }
+  if (!aplicado) {
+    area.value = cambio.texto; // fallback (sin deshacer)
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   try {
     area.setSelectionRange(cambio.inicio, cambio.fin);
   } catch { /* selección no soportada */ }
-  area.dispatchEvent(new Event('input', { bubbles: true }));
+  actualizarPosEditor(area); // el cursor volvió a moverse: refresca Ln/Col
 }
 
 /* ---------- Borradores: varias respuestas por ejercicio ---------- */
@@ -1390,8 +1488,10 @@ contenedorResultado.addEventListener(
       const clave = claveResultado(rutaActivaGlobal, datos.activo);
       olvidarResultado(resultadosSesion, clave);
       respuestasAbiertas.delete(clave);
-      area.value = '';
-      refrescarEditor(area); // sin input: repinta y encoge el alto al instante
+      area.select();
+      const ok = document.execCommand('delete');
+      if (!ok) area.value = '';
+      refrescarEditor(area); // idempotente
       guardarCodigoDe(rutaActivaGlobal, '');
       ejecutarEjercicio(rutaActivaGlobal);
     }
