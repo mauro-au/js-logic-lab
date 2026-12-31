@@ -72,14 +72,21 @@ function siguienteId(datos) {
   return `b${max + 1}`;
 }
 
-/** Nombre libre "Respuesta N" (el mayor N existente + 1). */
-function nombreSugerido(datos) {
+/**
+ * Número que le toca a la próxima respuesta: el mayor N de los
+ * nombres "Respuesta N" + 1. Lo comparten el nombre del selector y
+ * el número de la función del esqueleto (`solucionN`).
+ */
+export function numeroSiguienteRespuesta(datos) {
   const max = datos.borradores.reduce((m, b) => {
     const n = Number(/^Respuesta (\d+)$/.exec(b.nombre)?.[1] ?? 0);
     return n > m ? n : m;
   }, 0);
-  return `Respuesta ${max + 1}`;
+  return max + 1;
 }
+
+/** Nombre libre "Respuesta N". */
+const nombreSugerido = (datos) => `Respuesta ${numeroSiguienteRespuesta(datos)}`;
 
 /** Añade un borrador (vacío por defecto) y lo deja como activo. */
 export function agregarBorrador(datos, codigo = '') {

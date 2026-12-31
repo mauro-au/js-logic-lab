@@ -27,7 +27,13 @@ import {
   renombrarBorrador,
   eliminarBorrador,
   activarBorrador,
+  numeroSiguienteRespuesta,
 } from './lib/borradores.js';
+import {
+  plantillaRespuesta,
+  paramsDeSoluciones,
+  cursorDePlantilla,
+} from './lib/plantilla-respuesta.js';
 import {
   claveResultado,
   guardarResultado,
@@ -237,8 +243,8 @@ function guardarDesmarcados() {
 
 /** Huella del código actual de un ejercicio (editor + soluciones.js). */
 async function huellaDeCodigo(ruta) {
-  const editor = leerCodigoDe(ruta) ?? '';
   const soluciones = await cargarCodigo(ruta).catch(() => '');
+  const editor = leerCodigoDe(ruta, borradoresDeArranque(ruta, soluciones));
   return huellaCodigo(`${editor} ${soluciones}`);
 }
 
@@ -290,17 +296,36 @@ function guardarCodigoDe(ruta, texto) {
   guardarBorradoresDe(ruta, actualizarCodigoActivo(leerBorradoresDe(ruta), texto));
 }
 
+/** ¿Nunca se guardó nada de respuestas para esta ruta? */
+function sinRespuestasGuardadas(ruta) {
+  return !leerTexto(claveBorradores(ruta)) && !leerTexto(claveCodigo(ruta));
+}
+
+/**
+ * Estado de respuestas con el que se abre un ejercicio: si nunca se
+ * guardó nada para esa ruta, siembra la Respuesta 1 con el esqueleto
+ * `export function solucion1(…)` (parametrizado con la primera
+ * solución de fábrica) para poder escribir de inmediato.
+ * Solo vive en memoria hasta que el usuario edita o limpia.
+ */
+function borradoresDeArranque(ruta, fuenteSoluciones) {
+  if (!sinRespuestasGuardadas(ruta)) return leerBorradoresDe(ruta);
+  return borradoresIniciales(
+    plantillaRespuesta({ numero: 1, params: paramsDeSoluciones(fuenteSoluciones) })
+  );
+}
+
 /**
  * Devuelve el código del editor para un ejercicio (borrador activo).
  * Si la vista actual corresponde a ese ejercicio, lee del textarea (lo más fresco);
- * en caso contrario, de lo guardado en localStorage.
+ * en caso contrario, del estado `datos` (o de lo guardado en localStorage).
  */
-function leerCodigoDe(ruta) {
+function leerCodigoDe(ruta, datos = leerBorradoresDe(ruta)) {
   if (ruta && ruta === rutaRenderizada) {
     const area = contenedorResultado.querySelector('.editor-codigo');
     if (area instanceof HTMLTextAreaElement) return area.value;
   }
-  return codigoActivo(leerBorradoresDe(ruta));
+  return codigoActivo(datos);
 }
 
 /* ============================================================
@@ -655,6 +680,18 @@ function htmlEstadoEditor(editor) {
         } · guardado en este navegador</span>`;
 }
 
+/** Reescribe el pie del editor con el estado de `codigo` (sin re-ejecutar). */
+function refrescarEstadoEditor(codigo) {
+  const destino = contenedorResultado.querySelector('.editor-estado');
+  if (!destino) return;
+  const compilado = compilarCodigoUsuario(codigo);
+  destino.outerHTML = htmlEstadoEditor({
+    error: compilado.error,
+    vacio: compilado.vacio,
+    funciones: compilado.soluciones.length,
+  });
+}
+
 /** Contenido de `.output-content`: grupo de respuestas + grupo de fábrica, o el error. */
 function htmlCuerpoResultados({ error, resultados, salidaHTML, barraSalida = '' }) {
   const grupoFabrica = salidaHTML
@@ -751,7 +788,7 @@ function construirVista({ ejercicio, modulo, salidaHTML, barraSalida = '', resul
                 spellcheck="false"
                 autocomplete="off"
                 autocapitalize="off"
-                placeholder="// Escribe aquí tu solución, por ejemplo:&#10;// function miSolucion(n) { ... }&#10;//&#10;// Se compila y se ejecuta contra los mismos casos que el resto."
+                placeholder="// Escribe aquí tu solución, por ejemplo:&#10;// export function solucion1(n) { ... }&#10;//&#10;// Se compila y se ejecuta contra los mismos casos que el resto."
               >${escapar(editor.fuente)}</textarea>
             </div>
           </div>
@@ -881,10 +918,10 @@ async function ejecutarEjercicio(ruta) {
 
   const registro = [];
   const opcionesEjercicio = opcionesDe(ruta);
-  const fuenteUsuario = leerCodigoDe(ruta);
+  const datosBorradores = borradoresDeArranque(ruta, codigo);
+  const fuenteUsuario = leerCodigoDe(ruta, datosBorradores);
   const codigoUsuario = compilarCodigoUsuario(fuenteUsuario);
-  if (fuenteUsuario !== codigoActivo(leerBorradoresDe(ruta))) guardarCodigoDe(ruta, fuenteUsuario);
-  const datosBorradores = leerBorradoresDe(ruta);
+  if (fuenteUsuario !== codigoActivo(datosBorradores)) guardarCodigoDe(ruta, fuenteUsuario);
   let salida;
   let error = null;
   let tiempo = '0.00';
@@ -1026,6 +1063,11 @@ async function ejecutarEjercicio(ruta) {
     contenedorResultado
       .querySelector('.editor-borrador')
       ?.focus({ preventScroll: true });
+  } else if (ruta && sinRespuestasGuardadas(ruta)) {
+    // Ejercicio nunca editado: el cursor cae dentro del esqueleto,
+    // listo para escribir sin hacer clic.
+    const area = contenedorResultado.querySelector('.editor-codigo');
+    if (area instanceof HTMLTextAreaElement) enfocarEnPlantilla(area);
   }
 }
 
@@ -1292,6 +1334,20 @@ function engancharEditor() {
   if (area instanceof HTMLTextAreaElement) refrescarEditor(area);
 }
 
+/**
+ * Enfoca el editor y deja el cursor al final de la línea del cuerpo
+ * del esqueleto, para poder escribir de inmediato.
+ */
+function enfocarEnPlantilla(area) {
+  const cursor = cursorDePlantilla(area.value);
+  if (cursor < 0) return;
+  area.focus({ preventScroll: true });
+  try {
+    area.setSelectionRange(cursor, cursor);
+  } catch { /* selección no soportada */ }
+  actualizarPosEditor(area);
+}
+
 function salirPantallaCompleta(tarjeta) {
   tarjeta.classList.remove('fullscreen');
   const boton = tarjeta.querySelector('[data-accion="pantalla-completa"]');
@@ -1455,9 +1511,22 @@ contenedorResultado.addEventListener(
     // --- Borradores (varias respuestas por ejercicio) ---
 
     if (accion === 'borrador-nueva') {
-      aplicarBorradores((d) => agregarBorrador(d));
-      const area = contenedorResultado.querySelector('.editor-codigo');
-      if (area instanceof HTMLTextAreaElement) area.focus({ preventScroll: true });
+      const ruta = rutaActivaGlobal;
+      // Los parámetros salen de la primera solución de fábrica: como el
+      // ejercicio está abierto, soluciones.js ya está en caché y el .then
+      // corre en el siguiente microtask (sin parpadeo).
+      cargarCodigo(ruta)
+        .catch(() => '')
+        .then((fuente) => {
+          if (rutaActivaGlobal !== ruta) return;
+          const params = paramsDeSoluciones(fuente);
+          aplicarBorradores((d) =>
+            agregarBorrador(d, plantillaRespuesta({ numero: numeroSiguienteRespuesta(d), params }))
+          );
+          const area = contenedorResultado.querySelector('.editor-codigo');
+          if (area instanceof HTMLTextAreaElement) enfocarEnPlantilla(area);
+          refrescarEstadoEditor(codigoActivo(leerBorradoresDe(ruta)));
+        });
     }
 
     if (accion === 'borrador-duplicar') aplicarBorradores(duplicarBorrador);

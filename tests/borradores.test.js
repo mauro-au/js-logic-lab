@@ -10,6 +10,7 @@ import {
   renombrarBorrador,
   eliminarBorrador,
   activarBorrador,
+  numeroSiguienteRespuesta,
 } from '../src/lib/borradores.js';
 
 test('borradoresIniciales: siembra un único borrador activo', () => {
@@ -147,4 +148,28 @@ test('activarBorrador: cambia el activo y ignora ids desconocidos', () => {
   assert.equal(n.activo, 'b1');
   assert.equal(activarBorrador(d, 'b9'), d); // id desconocido → sin cambios
   assert.equal(activarBorrador(n, 'b1'), n); // ya activo → sin cambios
+});
+
+test('numeroSiguienteRespuesta: sigue al nombre "Respuesta N" sugerido', () => {
+  let d = borradoresIniciales('a');
+  assert.equal(numeroSiguienteRespuesta(d), 2);
+
+  d = agregarBorrador(d, 'b');
+  assert.equal(d.borradores[1].nombre, 'Respuesta 2'); // el esqueleto usará el 2
+  assert.equal(numeroSiguienteRespuesta(d), 3);
+
+  d = agregarBorrador(d, 'c');
+  assert.equal(d.borradores[2].nombre, 'Respuesta 3');
+  assert.equal(numeroSiguienteRespuesta(d), 4);
+});
+
+test('numeroSiguienteRespuesta: los renombres no cuentan, un "Respuesta N" manual sí', () => {
+  let d = borradoresIniciales('a');
+  d = agregarBorrador(d, 'b'); // "Respuesta 2"
+
+  d = renombrarBorrador(d, 'b2', 'Enfoque recursivo');
+  assert.equal(numeroSiguienteRespuesta(d), 2); // solo cuenta "Respuesta 1"
+
+  d = renombrarBorrador(d, 'b1', 'Respuesta 7');
+  assert.equal(numeroSiguienteRespuesta(d), 8);
 });
